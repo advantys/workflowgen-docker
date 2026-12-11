@@ -570,6 +570,12 @@ $mcpConfigKeys | ForEach-Object {
 
 & $setIISNodeSettingsFromEnv -Prefix $global:Constants.IISNODE_CONFIG_PREFIX
 & $setIISNodeOptionFromEnv -Prefix $global:Constants.IISNODE_OPTION_PREFIX
+if ($isWebServices) {
+    $applicationRoot = Split-Path -Parent $webConfigPath
+    foreach ($nodeApp in @("auth", "graphql", "hooks", "mcp", "scim")) {
+        Initialize-WFGIISNodeLogDirectory -ApplicationPath (Join-Path $applicationRoot $nodeApp)
+    }
+}
 & $forceSetAppSettingsWebConfig "ApplicationDataPath" $global:Constants.APPLICATION_DATA_PATH
 & $forceSetAppSettingsWebConfig "ApplicationWebFormsPath" (Join-Path $global:Constants.WFAPPS_PATH "webforms")
 

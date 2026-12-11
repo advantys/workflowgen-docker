@@ -168,12 +168,12 @@ jobs:
         WINDOWS_SERVER_VERSION: ltsc2019
         WFGEN_VERSION_FOLDER: "10.5"
         WFGEN_VERSION: 10.5.0
-        ADDITIONAL_TAGS: latest, 10, 10.5, 10.5.0
+        ADDITIONAL_TAGS: 10.5, 10.5.0
       "10.6":
-        WFGEN_PROMOTE_FLOATING_TAGS: "false"
-        WFGEN_VERSION: 10.6.0
+        WFGEN_PROMOTE_FLOATING_TAGS: "true"
+        WFGEN_VERSION: 10.6.1
         WFGEN_VERSION_FOLDER: "10.6"
-        ADDITIONAL_TAGS: 10.6.0
+        ADDITIONAL_TAGS: latest, 10, 10.6, 10.6.1
         WINDOWS_SERVER_VERSION: ltsc2019
   steps:
   - pwsh: |
@@ -232,8 +232,8 @@ jobs:
       "10.6":
         WINDOWS_SERVER_VERSION: ltsc2022
         WFGEN_VERSION_FOLDER: "10.6"
-        WFGEN_VERSION: 10.6.0
-        WFGEN_PROMOTE_FLOATING_TAGS: "false"
+        WFGEN_VERSION: 10.6.1
+        WFGEN_PROMOTE_FLOATING_TAGS: "true"
   steps:
   - pwsh: |
       $buildVersionFile = Join-Path $env:BUILD_REPOSITORY_LOCALPATH "BUILD_VERSION.txt"

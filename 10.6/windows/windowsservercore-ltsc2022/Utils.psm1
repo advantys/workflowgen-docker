@@ -92,6 +92,149 @@ function Set-IISNodeSetting {
     $nodeAppConfig.Save($nodeAppConfigPath)
 }
 
+function Initialize-IISNodeLogDirectory {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory=$true)]
+        [string]$ApplicationPath
+    )
+
+    $applicationRoot = [IO.Path]::GetFullPath($ApplicationPath).TrimEnd('\')
+    $configPath = [IO.Path]::Combine($applicationRoot, "web.config")
+    if (!(Test-Path -LiteralPath $configPath -PathType Leaf)) {
+        return
+    }
+
+    $config = [xml](Get-Content -LiteralPath $configPath -Raw)
+    $webServer = $config.SelectSingleNode("/configuration/system.webServer")
+    if (!$webServer) {
+        return
+    }
+
+    $iisnode = $webServer.SelectSingleNode("iisnode")
+    if (!$iisnode -or $iisnode.GetAttribute("loggingEnabled") -notin @("", "true", "1")) {
+        return
+    }
+
+    $configuredDirectory = $iisnode.GetAttribute("logDirectory")
+    if ([string]::IsNullOrWhiteSpace($configuredDirectory)) {
+        return
+    }
+    if ([IO.Path]::IsPathRooted($configuredDirectory) -or $configuredDirectory -match '[<>:"|?*\x00-\x1f]') {
+        Write-Warning "CONFIG: Specify the iisnode log directory relative to the Node.js entry script."
+        return
+    }
+
+    $handlers = $webServer.SelectNodes("handlers/add[@modules='iisnode']")
+    if ($handlers.Count -ne 1) {
+        return
+    }
+    $handlerPath = $handlers[0].GetAttribute("path")
+    if ([IO.Path]::IsPathRooted($handlerPath) -or $handlerPath -notmatch '^[\w./\\-]+\.js$') {
+        return
+    }
+
+    $applicationPrefix = $applicationRoot + '\'
+    $handlerFile = [IO.Path]::GetFullPath([IO.Path]::Combine($applicationRoot, $handlerPath))
+    if (!$handlerFile.StartsWith($applicationPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        return
+    }
+
+    $scriptDirectory = [IO.Path]::GetDirectoryName($handlerFile)
+    $logDirectory = [IO.Path]::GetFullPath([IO.Path]::Combine($scriptDirectory, $configuredDirectory)).TrimEnd('\')
+    if ($logDirectory -ieq [IO.Path]::Combine($applicationRoot, "iisnode")) {
+        return
+    }
+    if (!$logDirectory.StartsWith($applicationPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Warning "CONFIG: Manage permissions and HTTP access for iisnode log directories outside the application."
+        return
+    }
+    if ($handlerFile -ieq $logDirectory -or $handlerFile.StartsWith(($logDirectory + '\'), [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Warning "CONFIG: Use a dedicated iisnode log directory instead of the Node.js script directory."
+        return
+    }
+
+    # A YAML override can change the effective logging configuration.
+    if ($iisnode.GetAttribute("configOverrides") -notin @("", "iisnode.yml") -or
+        (Test-Path -LiteralPath ([IO.Path]::Combine($scriptDirectory, "iisnode.yml"))) -or
+        (Test-Path -LiteralPath ([IO.Path]::Combine($applicationRoot, "iisnode.yml")))) {
+        return
+    }
+
+    $logItem = Get-Item -LiteralPath $logDirectory -Force -ErrorAction SilentlyContinue
+    if ($logItem -and !$logItem.PSIsContainer) {
+        Write-Warning "CONFIG: The iisnode log path must point to a directory."
+        return
+    }
+
+    # Block HTTP access even when the deployment owns the directory permissions.
+    $rules = $webServer.SelectSingleNode("rewrite/rules")
+    if (!$rules) {
+        Write-Warning "CONFIG: Configure IIS to block HTTP access before using a custom iisnode log directory in the web root."
+        return
+    }
+
+    $relativeUrl = $logDirectory.Substring($applicationPrefix.Length).Replace('\', '/')
+    $ruleName = "WorkflowGen private iisnode logs ($relativeUrl)"
+    $rule = $rules.SelectNodes("rule") | Where-Object { $_.GetAttribute("name") -eq $ruleName } | Select-Object -First 1
+    if (!$rule) {
+        $rule = $config.CreateElement("rule")
+        $rule.SetAttribute("name", $ruleName)
+        $rule.SetAttribute("stopProcessing", "true")
+        $match = $config.CreateElement("match")
+        $match.SetAttribute("url", "^" + [regex]::Escape($relativeUrl) + "(?:/|$)")
+        [void]$rule.AppendChild($match)
+        $action = $config.CreateElement("action")
+        $action.SetAttribute("type", "CustomResponse")
+        $action.SetAttribute("statusCode", "404")
+        $action.SetAttribute("statusReason", "Not Found")
+        [void]$rule.AppendChild($action)
+    }
+    # Keep IIS collection directives, such as <clear/>, ahead of the rules.
+    $firstRule = $rules.SelectSingleNode("rule")
+    if ($firstRule -ne $rule) {
+        [void]$rules.InsertBefore($rule, $firstRule)
+        $config.Save($configPath)
+    }
+
+    for ($path = $logDirectory; $path; $path = [IO.Path]::GetDirectoryName($path)) {
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if ($item -and (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            Write-Warning "CONFIG: Manage permissions for linked or non-directory iisnode log paths in your deployment."
+            return
+        }
+    }
+
+    $iisGroup = "S-1-5-32-568"
+    $modify = [FileSystemRights]::Modify
+    $inherit = [InheritanceFlags]::ContainerInherit -bor [InheritanceFlags]::ObjectInherit
+    $alreadyGranted = $false
+    if (Test-Path -LiteralPath $logDirectory) {
+        $access = (Get-Acl -LiteralPath $logDirectory).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+        $alreadyGranted = $null -ne ($access | Where-Object {
+            $_.IdentityReference.Value -eq $iisGroup -and $_.AccessControlType -eq [AccessControlType]::Allow -and
+                ($_.FileSystemRights -band $modify) -eq $modify -and ($_.InheritanceFlags -band $inherit) -eq $inherit -and
+                !($_.PropagationFlags -band [PropagationFlags]::InheritOnly)
+        } | Select-Object -First 1)
+        foreach ($child in (Get-ChildItem -LiteralPath $logDirectory -Force)) {
+            # Never add inheritable rights where existing files could be linked to protected content.
+            if (!$alreadyGranted -or $child.PSIsContainer -or ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $child.Name -notmatch '^(?:index\.html|logging-errors\.txt|.+-\d+-(?:stdout|stderr)-\d+\.txt)$') {
+                Write-Warning "CONFIG: Use an empty dedicated iisnode log directory, or prepare the existing log directory in your deployment."
+                return
+            }
+        }
+    }
+
+    if (!$alreadyGranted) {
+        [void][IO.Directory]::CreateDirectory($logDirectory)
+        icacls.exe $logDirectory /grant:r ("*{0}:(OI)(CI)M" -f $iisGroup) | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "CONFIG: Failed to prepare the custom iisnode log directory for $applicationRoot."
+        }
+    }
+}
+
 function Enable-IISNodeOption {
     <#
     .SYNOPSIS
@@ -438,6 +581,7 @@ Export-ModuleMember -Function @(
     "Invoke-Block",
     "Set-AppSettingsConfig",
     "Set-IISNodeSetting",
+    "Initialize-IISNodeLogDirectory",
     "Join-Path",
     "Write-Error",
     "New-RetryPolicy",

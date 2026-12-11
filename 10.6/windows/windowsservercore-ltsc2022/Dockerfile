@@ -1,8 +1,8 @@
-﻿# escape=`
-FROM mcr.microsoft.com/dotnet/framework/aspnet:4.8-windowsservercore-ltsc2022
+# escape=`
+FROM mcr.microsoft.com/dotnet/framework/aspnet:4.8.1-windowsservercore-ltsc2022
 
 SHELL [ "powershell", "-Command", "$ErrorActionPreference = 'Stop';", "$ProgressPreference = 'SilentlyContinue';" ]
-ARG CERTIFICATE_REFRESH=10.6.0
+ARG CERTIFICATE_REFRESH=10.6.1
 COPY .\update-windows-certificates.ps1 C:\update-windows-certificates.ps1
 RUN Write-Host ('Certificate refresh: {0}' -f $env:CERTIFICATE_REFRESH); `
     & C:\update-windows-certificates.ps1
@@ -11,8 +11,8 @@ RUN Write-Host ('Certificate refresh: {0}' -f $env:CERTIFICATE_REFRESH); `
 RUN Enable-WindowsOptionalFeature -Online -FeatureName IIS-WindowsAuthentication -Verbose; `
     Enable-WindowsOptionalFeature -Online -FeatureName IIS-BasicAuthentication -Verbose;
 
-ARG NODE_VERSION=24.22.2
-ARG NODE_SHA256=9231bf64d19bef391dd5ee8af65411d3799c3c44a842d2320849cc1da60b6b6d
+ARG NODE_VERSION=24.24.0
+ARG NODE_SHA256=50f26ad6f4edf20c2e85800d344addc9c8173b174c2920cb926d4514282622c6
 
 # Install NodeJS
 RUN [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; `
@@ -52,7 +52,7 @@ RUN [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tl
 
 RUN [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; `
     Invoke-WebRequest `
-        -Uri 'https://github.com/advantys/workflowgen-releases/releases/download/10.6.0/manual.zip' `
+        -Uri 'https://github.com/advantys/workflowgen-releases/releases/download/10.6.1/manual.zip' `
         -OutFile C:\manual.zip; `
     Write-Host 'Extracting manual.zip...'; `
     New-Item C:\manual -ItemType Directory | Out-Null; `
@@ -83,8 +83,25 @@ RUN Import-Module IISAdministration; `
             New-Item $_ -Type Directory -Force; `
         };  `
     icacls 'C:\wfgen\trace' /T /inheritance:e /grant:r 'IIS_IUSRS:(OI)(CI)M' | Out-Null; `
-    # Set access rights for WorkflowGen's folder
-    icacls 'C:\Inetpub\wwwroot\wfgen' /T /inheritance:e /grant:r 'IIS_IUSRS:(OI)(CI)M' | Out-Null; `
+    # Grant read access to application files and scope the remaining write permissions.
+    $webRoot = 'C:\Inetpub\wwwroot\wfgen'; `
+    $setIisAccess = { `
+        param([string]$Path, [string]$Rights, [string[]]$Options); `
+        icacls $Path @Options ('*S-1-5-32-568:{0}' -f $Rights) | Out-Null; `
+        if ($LASTEXITCODE -ne 0) { throw ('Failed to set IIS permissions on {0}.' -f $Path) }; `
+    }; `
+    & $setIisAccess $webRoot '(OI)(CI)RX' @('/T', '/inheritance:e', '/grant:r'); `
+    # ASP.NET creates a temporary file beside web.config to save application settings.
+    & $setIisAccess $webRoot '(WD)' @('/grant'); `
+    & $setIisAccess (Join-Path $webRoot 'web.config') '(M)' @('/grant:r'); `
+    foreach ($nodeApp in @('auth', 'graphql', 'hooks', 'mcp', 'scim')) { `
+        $appPath = Join-Path $webRoot $nodeApp; `
+        if (Test-Path -LiteralPath $appPath -PathType Container) { `
+            $logPath = Join-Path $appPath 'iisnode'; `
+            $null = New-Item -Path $logPath -ItemType Directory -Force; `
+            & $setIisAccess $logPath '(OI)(CI)M' @('/grant:r'); `
+        } `
+    } `
     # Install WorkflowGen's Windows Services
     &('{0}\Microsoft.NET\Framework64\v4.0.30319\InstallUtil.exe' -f $env:windir) /i 'C:\Program Files\Advantys\WorkflowGen\Services\Bin\WfgDirectoriesSyncService.exe'; `
     &('{0}\Microsoft.NET\Framework64\v4.0.30319\InstallUtil.exe' -f $env:windir) /i 'C:\Program Files\Advantys\WorkflowGen\Services\Bin\WfgWorkflowEngineService.exe'; `
@@ -138,7 +155,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 `
 #     "C:\\wfgen\\data" `
 # ]
 EXPOSE 80
-ENV WFGEN_VERSION=10.6.0
+ENV WFGEN_VERSION=10.6.1
 
 COPY .\docker-entrypoint.ps1 `
     .\set-state.ps1 `
