@@ -160,10 +160,11 @@ jobs:
         WFGEN_VERSION: 8.7.1
         ADDITIONAL_TAGS: 8, 8.7, 8.7.1
       "9.8":
-        WINDOWS_SERVER_VERSION: ltsc2019
+        WFGEN_PROMOTE_FLOATING_TAGS: "true"
+        WFGEN_VERSION: 9.8.2
         WFGEN_VERSION_FOLDER: "9.8"
-        WFGEN_VERSION: 9.8.1
-        ADDITIONAL_TAGS: 9, 9.8, 9.8.1
+        ADDITIONAL_TAGS: 9, 9.8, 9.8.2
+        WINDOWS_SERVER_VERSION: ltsc2019
       "10.5":
         WINDOWS_SERVER_VERSION: ltsc2019
         WFGEN_VERSION_FOLDER: "10.5"
@@ -224,7 +225,8 @@ jobs:
       "9.8":
         WINDOWS_SERVER_VERSION: ltsc2022
         WFGEN_VERSION_FOLDER: "9.8"
-        WFGEN_VERSION: 9.8.1
+        WFGEN_VERSION: 9.8.2
+        WFGEN_PROMOTE_FLOATING_TAGS: "true"
       "10.5":
         WINDOWS_SERVER_VERSION: ltsc2022
         WFGEN_VERSION_FOLDER: "10.5"

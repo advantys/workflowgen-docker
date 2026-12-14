@@ -5,8 +5,10 @@ Updates Microsoft-managed distrust inside a Windows container image.
 .DESCRIPTION
 Run during an image build, not on a host. Windows Update's CTL transport uses
 HTTP; the signed CTL, its Microsoft signing chain and every SST member are
-authenticated before importing anything. No trusted roots or update policies
-are added or changed. -VerifyOnly is an offline, read-only image check.
+authenticated before importing anything. A reviewed, byte-pinned Microsoft CTL
+can outlive only its leaf signing certificate, within its signed age window;
+all other current online chain errors remain fatal. No trusted roots or update
+policies are added or changed. -VerifyOnly is an offline, read-only image check.
 
 References:
 https://learn.microsoft.com/windows-server/administration/windows-commands/certutil
@@ -76,7 +78,8 @@ function Invoke-CertutilChecked {
 function Get-VerifiedCtlCms {
     param([Parameter(Mandatory = $true)][byte[]]$EncodedCtl)
     # Verify signature and shape only. The production caller additionally
-    # requires the online Microsoft signing chain and the signed age window.
+    # requires online chain checks, either normal chain validity or explicit
+    # reviewed-snapshot authentication, and the signed age window.
     Add-Type -AssemblyName System.Security
     $cms = New-Object System.Security.Cryptography.Pkcs.SignedCms
     $cms.Decode($EncodedCtl)
@@ -96,6 +99,53 @@ function Assert-MicrosoftCtlSigningRoot {
     }
 }
 
+function Assert-ReviewedMicrosoftCtlSnapshot {
+    param([Parameter(Mandatory = $true)][byte[]]$EncodedCtl,
+          [Parameter(Mandatory = $true)]$Cms,
+          [Parameter(Mandatory = $true)]$Chain,
+          [DateTime]$NowUtc = [DateTime]::UtcNow)
+    # This exact Microsoft publication was authenticated before signer expiry
+    # and retained in the reviewed October 2026 release fixtures (issue 5167).
+    # Its SHA256 authorizes these bytes, not arbitrary expired signatures. Do
+    # not backdate chain verification or enable IgnoreNotTimeValid. The signed
+    # 90-day age limit still stops this snapshot on 2027-01-17 at 01:53:30 UTC.
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try { $contentHash = ([BitConverter]::ToString($sha256.ComputeHash($EncodedCtl))).Replace('-', '') }
+    finally { $sha256.Dispose() }
+    if ($contentHash -cne '5EA4F4D3BDBFF49D51E0795F8EA2A5F7508E08D863EBC2486CC2F10E896663D1') {
+        throw 'The expired signing chain is not the reviewed Microsoft CTL snapshot.'
+    }
+    $signerPin = '9F825C4310C005AB8AD2D16E2A1E429ED9B9FB51DFA1DCFC9049A62810012365'
+    $signer = $Cms.SignerInfos[0].Certificate
+    if ((Get-CertificateSha256 $signer) -cne $signerPin) {
+        throw 'Unexpected reviewed CTL signer.'
+    }
+    $timeError = [System.Security.Cryptography.X509Certificates.X509ChainStatusFlags]::NotTimeValid
+    $noError = [System.Security.Cryptography.X509Certificates.X509ChainStatusFlags]::NoError
+    $chainErrors = @($Chain.ChainStatus | Where-Object { $_.Status -ne $noError })
+    if ($chainErrors.Count -ne 1 -or $chainErrors[0].Status -ne $timeError) {
+        throw 'The reviewed CTL chain failure is not limited to signer expiry.'
+    }
+    if ($Chain.ChainElements.Count -lt 2) { throw 'The reviewed CTL signing chain is incomplete.' }
+    if ((Get-CertificateSha256 $Chain.ChainElements[0].Certificate) -cne $signerPin) {
+        throw 'Unexpected reviewed CTL chain leaf.'
+    }
+    if ($signer.NotBefore.ToUniversalTime() -gt $NowUtc -or $signer.NotAfter.ToUniversalTime() -ge $NowUtc) {
+        throw 'The reviewed CTL time error is not an expired signer.'
+    }
+    $leafErrors = @($Chain.ChainElements[0].ChainElementStatus | Where-Object { $_.Status -ne $noError })
+    if ($leafErrors.Count -ne 1 -or $leafErrors[0].Status -ne $timeError) {
+        throw 'The reviewed CTL leaf failure is not limited to signer expiry.'
+    }
+    foreach ($issuer in @($Chain.ChainElements | Select-Object -Skip 1)) {
+        if (@($issuer.ChainElementStatus | Where-Object { $_.Status -ne $noError }).Count -ne 0) {
+            throw 'The reviewed CTL issuer chain has validation errors.'
+        }
+    }
+    Assert-MicrosoftCtlSigningRoot $Chain.ChainElements[$Chain.ChainElements.Count - 1].Certificate
+    Assert-CtlFreshness -EncodedCtl $EncodedCtl -NowUtc $NowUtc
+}
+
 function Assert-MicrosoftCtlSignature {
     param([Parameter(Mandatory = $true)][byte[]]$EncodedCtl)
     $cms = Get-VerifiedCtlCms $EncodedCtl
@@ -104,9 +154,16 @@ function Assert-MicrosoftCtlSignature {
         $chain.ChainPolicy.ExtraStore.AddRange($cms.Certificates)
         [void]$chain.ChainPolicy.ApplicationPolicy.Add((New-Object System.Security.Cryptography.Oid('1.3.6.1.4.1.311.10.3.9')))
         $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::Online
+        $chain.ChainPolicy.VerificationFlags = [System.Security.Cryptography.X509Certificates.X509VerificationFlags]::NoFlag
         $chain.ChainPolicy.UrlRetrievalTimeout = [TimeSpan]::FromSeconds(30)
         if (-not $chain.Build($cms.SignerInfos[0].Certificate)) {
-            throw "Microsoft CTL signing chain validation failed: $($chain.ChainStatus.Status -join ', ')."
+            try {
+                Assert-ReviewedMicrosoftCtlSnapshot -EncodedCtl $EncodedCtl -Cms $cms -Chain $chain
+            }
+            catch {
+                throw "Microsoft CTL signing chain validation failed: $($chain.ChainStatus.Status -join ', '). $($_.Exception.Message)"
+            }
+            Write-Host 'Authenticated the exact reviewed Microsoft CTL snapshot; current chain checks report only its expired leaf signer. Signed freshness and all distrust checks remain required.'
         }
         $root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
         Assert-MicrosoftCtlSigningRoot $root

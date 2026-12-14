@@ -1,8 +1,8 @@
-﻿# escape=`
-FROM mcr.microsoft.com/dotnet/framework/aspnet:4.8-windowsservercore-ltsc2019
+# escape=`
+FROM mcr.microsoft.com/dotnet/framework/aspnet:4.8-windowsservercore-ltsc2019@sha256:f08b7535af5213e2fa550f8304973397276b07237d958e131a9c4db6c51c3901
 
 SHELL [ "powershell", "-Command", "$ErrorActionPreference = 'Stop';", "$ProgressPreference = 'SilentlyContinue';" ]
-ARG CERTIFICATE_REFRESH=9.8.1
+ARG CERTIFICATE_REFRESH=9.8.2
 COPY .\update-windows-certificates.ps1 C:\update-windows-certificates.ps1
 RUN Write-Host ('Certificate refresh: {0}' -f $env:CERTIFICATE_REFRESH); `
     & C:\update-windows-certificates.ps1
@@ -11,8 +11,8 @@ RUN Write-Host ('Certificate refresh: {0}' -f $env:CERTIFICATE_REFRESH); `
 RUN Enable-WindowsOptionalFeature -Online -FeatureName IIS-WindowsAuthentication -Verbose; `
     Enable-WindowsOptionalFeature -Online -FeatureName IIS-BasicAuthentication -Verbose;
 
-ARG NODE_VERSION=24.22.1
-ARG NODE_SHA256=3bda4baf1ee709b33cf920dd633106ddb23951e322bff9c03ec9f64ab8981b01
+ARG NODE_VERSION=24.24.0
+ARG NODE_SHA256=50f26ad6f4edf20c2e85800d344addc9c8173b174c2920cb926d4514282622c6
 
 # Install NodeJS
 RUN [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; `
@@ -52,7 +52,7 @@ RUN [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tl
 
 RUN [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; `
     Invoke-WebRequest `
-        -Uri 'https://github.com/advantys/workflowgen-releases/releases/download/9.8.1/manual.zip' `
+        -Uri 'https://github.com/advantys/workflowgen-releases/releases/download/9.8.2/manual.zip' `
         -OutFile C:\manual.zip; `
     Write-Host 'Extracting manual.zip...'; `
     New-Item C:\manual -ItemType Directory | Out-Null; `
@@ -138,7 +138,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 `
 #     "C:\\wfgen\\data" `
 # ]
 EXPOSE 80
-ENV WFGEN_VERSION=9.8.1
+ENV WFGEN_VERSION=9.8.2
 
 COPY .\docker-entrypoint.ps1 `
     .\set-state.ps1 `
