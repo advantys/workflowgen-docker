@@ -2,7 +2,7 @@
 FROM mcr.microsoft.com/dotnet/framework/aspnet:4.8-windowsservercore-ltsc2019@sha256:f08b7535af5213e2fa550f8304973397276b07237d958e131a9c4db6c51c3901
 
 SHELL [ "powershell", "-Command", "$ErrorActionPreference = 'Stop';", "$ProgressPreference = 'SilentlyContinue';" ]
-ARG CERTIFICATE_REFRESH=9.8.2
+ARG CERTIFICATE_REFRESH=9.8.3
 COPY .\update-windows-certificates.ps1 C:\update-windows-certificates.ps1
 RUN Write-Host ('Certificate refresh: {0}' -f $env:CERTIFICATE_REFRESH); `
     & C:\update-windows-certificates.ps1
@@ -52,7 +52,7 @@ RUN [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tl
 
 RUN [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; `
     Invoke-WebRequest `
-        -Uri 'https://github.com/advantys/workflowgen-releases/releases/download/9.8.2/manual.zip' `
+        -Uri 'https://github.com/advantys/workflowgen-releases/releases/download/9.8.3/manual.zip' `
         -OutFile C:\manual.zip; `
     Write-Host 'Extracting manual.zip...'; `
     New-Item C:\manual -ItemType Directory | Out-Null; `
@@ -138,7 +138,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 `
 #     "C:\\wfgen\\data" `
 # ]
 EXPOSE 80
-ENV WFGEN_VERSION=9.8.2
+ENV WFGEN_VERSION=9.8.3
 
 COPY .\docker-entrypoint.ps1 `
     .\set-state.ps1 `
