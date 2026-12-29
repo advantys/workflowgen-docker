@@ -173,9 +173,9 @@ jobs:
         ADDITIONAL_TAGS: 10.5, 10.5.0
       "10.6":
         WFGEN_PROMOTE_FLOATING_TAGS: "true"
-        WFGEN_VERSION: 10.6.1
+        WFGEN_VERSION: 10.6.2
         WFGEN_VERSION_FOLDER: "10.6"
-        ADDITIONAL_TAGS: latest, 10, 10.6, 10.6.1
+        ADDITIONAL_TAGS: latest, 10, 10.6, 10.6.2
         WINDOWS_SERVER_VERSION: ltsc2019
   steps:
   - pwsh: |
@@ -235,7 +235,7 @@ jobs:
       "10.6":
         WINDOWS_SERVER_VERSION: ltsc2022
         WFGEN_VERSION_FOLDER: "10.6"
-        WFGEN_VERSION: 10.6.1
+        WFGEN_VERSION: 10.6.2
         WFGEN_PROMOTE_FLOATING_TAGS: "true"
   steps:
   - pwsh: |

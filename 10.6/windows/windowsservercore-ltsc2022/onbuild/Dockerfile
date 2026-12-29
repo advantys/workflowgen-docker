@@ -1,5 +1,5 @@
 ﻿#escape=`
-FROM advantys/workflowgen:10.6.1-win-ltsc2022
+FROM advantys/workflowgen:10.6.2-win-ltsc2022
 
 # Customization point for WorkflowGen's files, libraries and modules as well as
 # web.config files.
